@@ -1,0 +1,66 @@
+{
+  "circuit_gates": 2304,
+  "circuit_votes": 384,
+  "tau_int": 192,
+  "lut3_soft_1step": {
+    "acc": 96.12,
+    "iou": 82.57,
+    "f1": 90.46,
+    "recall": 92.79,
+    "prec": 88.23
+  },
+  "lut3_discrete_1step": {
+    "acc": 95.48,
+    "iou": 80.16,
+    "f1": 88.99,
+    "recall": 92.19,
+    "prec": 86.0
+  },
+  "mlp_baselines_1step": {
+    "mlp_64_32": {
+      "acc": 95.8,
+      "iou": 81.37,
+      "f1": 89.73,
+      "recall": 92.54,
+      "prec": 87.08,
+      "params": 5249,
+      "fp16_bytes": 10498
+    },
+    "mlp_128_64": {
+      "acc": 95.92,
+      "iou": 81.87,
+      "f1": 90.03,
+      "recall": 93.17,
+      "prec": 87.09,
+      "params": 14593,
+      "fp16_bytes": 29186
+    }
+  },
+  "heldout_10f_closed_loop": {
+    "blackswan": {
+      "mean_iou": 65.9,
+      "mean_recall": 79.47,
+      "f9_iou": 49.21
+    },
+    "breakdance": {
+      "mean_iou": 50.32,
+      "mean_recall": 88.79,
+      "f9_iou": 29.69
+    },
+    "car-roundabout": {
+      "mean_iou": 65.45,
+      "mean_recall": 99.07,
+      "f9_iou": 48.55
+    },
+    "hike": {
+      "mean_iou": 62.44,
+      "mean_recall": 85.89,
+      "f9_iou": 48.25
+    },
+    "lucia": {
+      "mean_iou": 64.28,
+      "mean_recall": 85.89,
+      "f9_iou": 63.73
+    }
+  }
+}

@@ -1,0 +1,185 @@
+{
+  "gpu": "NVIDIA L4",
+  "bf16_cudagraph": [
+    {
+      "name": "Baseline_Full384_Txt256",
+      "full_size": 384,
+      "roi_wh": [
+        384,
+        384
+      ],
+      "roi_area_pct": 100.0,
+      "txt_len": 256,
+      "k_act": 86,
+      "fg_anc": 86,
+      "vae_enc_ms": 24.34,
+      "vae_dec_ms": 48.61,
+      "vae_total_ms": 72.95,
+      "step0_ms": 205.08,
+      "sparse_step1_ms": 67.47,
+      "dit_2step_ms": 272.55,
+      "dit_2step_fps": 3.67,
+      "e2e_2step_ms": 345.5,
+      "e2e_2step_fps": 2.89,
+      "e2e_2step_fastvae_fps": 3.62,
+      "dit_3step_ms": 340.02,
+      "e2e_3step_fps": 2.42
+    },
+    {
+      "name": "v2_Lucia_ROI29pct_Txt48",
+      "full_size": 384,
+      "roi_wh": [
+        160,
+        272
+      ],
+      "roi_area_pct": 29.5,
+      "txt_len": 48,
+      "k_act": 86,
+      "fg_anc": 98,
+      "vae_enc_ms": 6.36,
+      "vae_dec_ms": 12.68,
+      "vae_total_ms": 19.05,
+      "step0_ms": 74.65,
+      "sparse_step1_ms": 46.74,
+      "dit_2step_ms": 121.39,
+      "dit_2step_fps": 8.24,
+      "e2e_2step_ms": 140.44,
+      "e2e_2step_fps": 7.12,
+      "e2e_2step_fastvae_fps": 7.98,
+      "dit_3step_ms": 168.12,
+      "e2e_3step_fps": 5.34
+    }
+  ],
+  "fp8_cudagraph": [
+    {
+      "name": "Baseline_Full384_Txt256",
+      "full_size": 384,
+      "roi_wh": [
+        384,
+        384
+      ],
+      "roi_area_pct": 100.0,
+      "txt_len": 256,
+      "k_act": 86,
+      "fg_anc": 86,
+      "vae_enc_ms": 24.45,
+      "vae_dec_ms": 48.87,
+      "vae_total_ms": 73.32,
+      "step0_ms": 194.56,
+      "sparse_step1_ms": 50.2,
+      "dit_2step_ms": 244.76,
+      "dit_2step_fps": 4.09,
+      "e2e_2step_ms": 318.08,
+      "e2e_2step_fps": 3.14,
+      "e2e_2step_fastvae_fps": 4.02,
+      "dit_3step_ms": 294.97,
+      "e2e_3step_fps": 2.72
+    },
+    {
+      "name": "v2_Full384_100pct_Txt48",
+      "full_size": 384,
+      "roi_wh": [
+        384,
+        384
+      ],
+      "roi_area_pct": 100.0,
+      "txt_len": 48,
+      "k_act": 144,
+      "fg_anc": 142,
+      "vae_enc_ms": 24.63,
+      "vae_dec_ms": 49.1,
+      "vae_total_ms": 73.73,
+      "step0_ms": 170.27,
+      "sparse_step1_ms": 37.34,
+      "dit_2step_ms": 207.6,
+      "dit_2step_fps": 4.82,
+      "e2e_2step_ms": 281.33,
+      "e2e_2step_fps": 3.55,
+      "e2e_2step_fastvae_fps": 4.73,
+      "dit_3step_ms": 244.94,
+      "e2e_3step_fps": 3.14
+    },
+    {
+      "name": "v2_Car_ROI48pct_Txt40",
+      "full_size": 384,
+      "roi_wh": [
+        368,
+        192
+      ],
+      "roi_area_pct": 47.9,
+      "txt_len": 40,
+      "k_act": 144,
+      "fg_anc": 155,
+      "vae_enc_ms": 10.18,
+      "vae_dec_ms": 20.94,
+      "vae_total_ms": 31.13,
+      "step0_ms": 78.39,
+      "sparse_step1_ms": 36.09,
+      "dit_2step_ms": 114.49,
+      "dit_2step_fps": 8.73,
+      "e2e_2step_ms": 145.61,
+      "e2e_2step_fps": 6.87,
+      "e2e_2step_fastvae_fps": 8.44,
+      "dit_3step_ms": 150.58,
+      "e2e_3step_fps": 5.5
+    },
+    {
+      "name": "v2_Lucia_ROI29pct_Txt48",
+      "full_size": 384,
+      "roi_wh": [
+        160,
+        272
+      ],
+      "roi_area_pct": 29.5,
+      "txt_len": 48,
+      "k_act": 86,
+      "fg_anc": 98,
+      "vae_enc_ms": 6.66,
+      "vae_dec_ms": 12.58,
+      "vae_total_ms": 19.23,
+      "step0_ms": 54.76,
+      "sparse_step1_ms": 32.52,
+      "dit_2step_ms": 87.28,
+      "dit_2step_fps": 11.46,
+      "e2e_2step_ms": 106.51,
+      "e2e_2step_fps": 9.39,
+      "e2e_2step_fastvae_fps": 10.96,
+      "dit_3step_ms": 119.8,
+      "e2e_3step_fps": 7.19
+    },
+    {
+      "name": "v2_HD512_ROI32pct_Txt48",
+      "full_size": 512,
+      "roi_wh": [
+        288,
+        288
+      ],
+      "roi_area_pct": 31.6,
+      "txt_len": 48,
+      "k_act": 144,
+      "fg_anc": 128,
+      "vae_enc_ms": 11.98,
+      "vae_dec_ms": 24.34,
+      "vae_total_ms": 36.32,
+      "step0_ms": 94.95,
+      "sparse_step1_ms": 36.42,
+      "dit_2step_ms": 131.37,
+      "dit_2step_fps": 7.61,
+      "e2e_2step_ms": 167.7,
+      "e2e_2step_fps": 5.96,
+      "e2e_2step_fastvae_fps": 7.39,
+      "dit_3step_ms": 167.79,
+      "e2e_3step_fps": 4.9
+    }
+  ],
+  "dense_4step_fp8_baseline": {
+    "dit_ms": 778.24,
+    "e2e_ms": 851.56,
+    "e2e_fps": 1.17
+  },
+  "real_10f_lucia_fp8": {
+    "eager_dit_ms": 118.29,
+    "eager_e2e_ms": 146.81,
+    "eager_e2e_fps": 6.81
+  }
+}

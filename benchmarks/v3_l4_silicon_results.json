@@ -1,0 +1,114 @@
+{
+  "gpu": "NVIDIA L4",
+  "lop3_router_ms": 0.00483,
+  "skip_s1_blocks": [
+    1,
+    2,
+    3,
+    8,
+    9,
+    10
+  ],
+  "points": [
+    {
+      "name": "v3_Lucia_384px_18pctROI",
+      "full_wh": [
+        384,
+        384
+      ],
+      "roi_wh": [
+        128,
+        208
+      ],
+      "roi_pct": 18.1,
+      "vae_ms": 12.22,
+      "step0_ms": 37.58,
+      "step1_full20_ms": 29.14,
+      "step1_skip6_ms": 23.36,
+      "dit_2s_ms": 60.94,
+      "e2e_2s_ms": 73.16,
+      "e2e_2s_fps": 13.67,
+      "e2e_2s_fastvae_fps": 15.52,
+      "e2e_3s_ms": 96.52,
+      "e2e_3s_fps": 10.36,
+      "e2e_4s_ms": 119.88,
+      "e2e_4s_fps": 8.34,
+      "e2e_4s_fastvae_fps": 9.0
+    },
+    {
+      "name": "v3_HD512_20pctROI",
+      "full_wh": [
+        512,
+        512
+      ],
+      "roi_wh": [
+        192,
+        272
+      ],
+      "roi_pct": 19.9,
+      "vae_ms": 22.84,
+      "step0_ms": 59.99,
+      "step1_full20_ms": 32.56,
+      "step1_skip6_ms": 26.0,
+      "dit_2s_ms": 85.99,
+      "e2e_2s_ms": 108.83,
+      "e2e_2s_fps": 9.19,
+      "e2e_2s_fastvae_fps": 11.17,
+      "e2e_3s_ms": 134.83,
+      "e2e_3s_fps": 7.42,
+      "e2e_4s_ms": 160.83,
+      "e2e_4s_fps": 6.22,
+      "e2e_4s_fastvae_fps": 7.07
+    },
+    {
+      "name": "v3_HD768x480_Dress_18pct",
+      "full_wh": [
+        768,
+        480
+      ],
+      "roi_wh": [
+        208,
+        320
+      ],
+      "roi_pct": 18.1,
+      "vae_ms": 30.18,
+      "step0_ms": 79.56,
+      "step1_full20_ms": 33.56,
+      "step1_skip6_ms": 26.59,
+      "dit_2s_ms": 106.15,
+      "e2e_2s_ms": 136.34,
+      "e2e_2s_fps": 7.33,
+      "e2e_2s_fastvae_fps": 9.12,
+      "e2e_3s_ms": 162.93,
+      "e2e_3s_fps": 6.14,
+      "e2e_4s_ms": 189.52,
+      "e2e_4s_fps": 5.28,
+      "e2e_4s_fastvae_fps": 6.14
+    },
+    {
+      "name": "v3_HD768x480_Cape_8pct",
+      "full_wh": [
+        768,
+        480
+      ],
+      "roi_wh": [
+        160,
+        192
+      ],
+      "roi_pct": 8.3,
+      "vae_ms": 15.02,
+      "step0_ms": 43.99,
+      "step1_full20_ms": 29.96,
+      "step1_skip6_ms": 23.94,
+      "dit_2s_ms": 67.93,
+      "e2e_2s_ms": 82.95,
+      "e2e_2s_fps": 12.05,
+      "e2e_2s_fastvae_fps": 14.0,
+      "e2e_3s_ms": 106.9,
+      "e2e_3s_fps": 9.35,
+      "e2e_4s_ms": 130.84,
+      "e2e_4s_fps": 7.64,
+      "e2e_4s_fastvae_fps": 8.38
+    }
+  ]
+}

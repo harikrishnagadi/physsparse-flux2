@@ -1,0 +1,52 @@
+{
+  "metal_stats": {
+    "total_gates": 2304,
+    "total_alu_ops": 4537,
+    "avg_alu_ops_per_gate": 1.97,
+    "metal_source_lines": 3234,
+    "weight_buffer_bytes": 0
+  },
+  "bit_exact_votes": "31680/31680",
+  "workloads": [
+    {
+      "workload": "1-Frame 384px (576 tok)",
+      "tokens": 576,
+      "metal_lut3_us": 71.51,
+      "metal_lut3_Msamp_s": 8.05,
+      "mps_mlp_64_32_us": 141.26,
+      "speedup_vs_mlp64": 1.98,
+      "mps_mlp_128_64_us": 164.39,
+      "speedup_vs_mlp128": 2.3
+    },
+    {
+      "workload": "1-Frame HD 768x480 (1,440 tok)",
+      "tokens": 1440,
+      "metal_lut3_us": 70.12,
+      "metal_lut3_Msamp_s": 20.54,
+      "mps_mlp_64_32_us": 136.87,
+      "speedup_vs_mlp64": 1.95,
+      "mps_mlp_128_64_us": 160.58,
+      "speedup_vs_mlp128": 2.29
+    },
+    {
+      "workload": "1-Frame 1080p (8,160 tok)",
+      "tokens": 8160,
+      "metal_lut3_us": 97.12,
+      "metal_lut3_Msamp_s": 84.02,
+      "mps_mlp_64_32_us": 291.14,
+      "speedup_vs_mlp64": 3.0,
+      "mps_mlp_128_64_us": 349.1,
+      "speedup_vs_mlp128": 3.59
+    },
+    {
+      "workload": "Peak Throughput (262,144 tok)",
+      "tokens": 262144,
+      "metal_lut3_us": 168.36,
+      "metal_lut3_Msamp_s": 1557.03,
+      "mps_mlp_64_32_us": 13957.88,
+      "speedup_vs_mlp64": 82.9,
+      "mps_mlp_128_64_us": 18505.31,
+      "speedup_vs_mlp128": 109.92
+    }
+  ]
+}

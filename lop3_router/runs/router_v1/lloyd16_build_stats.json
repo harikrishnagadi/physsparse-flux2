@@ -1,0 +1,9 @@
+{
+  "out_path": "/Volumes/SSD/cpugen/keyprop-edge/lop3_router/runs/router_v1/flux_klein_4b_lloyd16.lut4",
+  "size_gb": 1.912,
+  "n_layers": 100,
+  "mean_rel_err_nf4_svd32": 0.08704,
+  "mean_rel_err_lloyd16_svd32": 0.08345,
+  "err_reduction_pct": 4.12,
+  "build_time_s": 123.4
+}

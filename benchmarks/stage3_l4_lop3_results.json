@@ -1,0 +1,68 @@
+{
+  "gpu": "NVIDIA L4",
+  "arch": "sm_89",
+  "ptxas_log": "ptxas info    : 0 bytes gmem\nptxas info    : Compiling entry function '_Z24lop3_token_router_kernelPKjPjS1_j' for 'sm_89'\nptxas info    : Function properties for _Z24lop3_token_router_kernelPKjPjS1_j\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 254 registers, used 0 barriers, 380 bytes cmem[0]\nptxas info    : Compile time = 442.926 ms",
+  "sass_audit": {
+    "total_sass_insts": 3248,
+    "code_size_kib": 50.75,
+    "icache_128kib_pct": 39.6,
+    "lop3_lut_count": 3149,
+    "lop3_lut_pct": 97.0,
+    "input_ldg_count": 48,
+    "weight_ldg_count": 0,
+    "stl_spills": 0,
+    "ldl_spills": 0
+  },
+  "bit_exact_votes": "31680/31680",
+  "workloads": [
+    {
+      "workload": "1-Frame 384px (576 tok)",
+      "tokens": 576,
+      "lop3_us": 4.83,
+      "lop3_Msamp_s": 119.2,
+      "fp16_mlp64_us": 146.71,
+      "speedup_vs_mlp64": 30.36,
+      "fp16_mlp128_us": 147.62,
+      "speedup_vs_mlp128": 30.55
+    },
+    {
+      "workload": "1-Frame HD 768x480 (1,440 tok)",
+      "tokens": 1440,
+      "lop3_us": 4.83,
+      "lop3_Msamp_s": 298.2,
+      "fp16_mlp64_us": 149.51,
+      "speedup_vs_mlp64": 30.96,
+      "fp16_mlp128_us": 149.04,
+      "speedup_vs_mlp128": 30.86
+    },
+    {
+      "workload": "1-Frame 1080p (8,160 tok)",
+      "tokens": 8160,
+      "lop3_us": 5.39,
+      "lop3_Msamp_s": 1512.7,
+      "fp16_mlp64_us": 148.75,
+      "speedup_vs_mlp64": 27.57,
+      "fp16_mlp128_us": 150.5,
+      "speedup_vs_mlp128": 27.9
+    },
+    {
+      "workload": "Peak (262,144 tok)",
+      "tokens": 262144,
+      "lop3_us": 9.07,
+      "lop3_Msamp_s": 28904.8,
+      "fp16_mlp64_us": 573.68,
+      "speedup_vs_mlp64": 63.26,
+      "fp16_mlp128_us": 1663.16,
+      "speedup_vs_mlp128": 183.39
+    }
+  ],
+  "coexecution_duel": {
+    "flux2_solo_step0_ms": 42.49,
+    "flux2_plus_lop3_20xHD_ms": 53.93,
+    "lop3_flux2_retention_pct": 78.79,
+    "flux2_plus_fp16mlp_20xHD_ms": 54.75,
+    "fp16mlp_flux2_retention_pct": 77.61,
+    "lraspp_hd_768x480_us": 7636.7,
+    "lop3_vs_lraspp_hd_speedup": 1581.1
+  }
+}
