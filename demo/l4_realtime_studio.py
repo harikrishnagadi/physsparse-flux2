@@ -303,12 +303,12 @@ class L4RealtimeEngine:
         self.bn_mean = self.vae.bn.running_mean.view(1, -1, 1, 1).to(self.device, self.dtype)
         self.bn_std = torch.sqrt(self.vae.bn.running_var.view(1, -1, 1, 1) + self.vae.config.batch_norm_eps).to(self.device, self.dtype)
 
-        # Pre-capture CUDA Graphs for 3 fixed ROI presets!
+        # Pre-capture CUDA Graphs for 3 fixed ROI presets (generous k_act so large garments/hair NEVER get patchy holes!)
         print("[L4 Studio] Capturing CUDA Graphs for 3 real-time ROI presets...", flush=True)
         self.runners = {
-            "tight": CUDAGraphROIRunner(self.transformer, self.vae, self.kv_cache, self.blk_ctrl, 160, 192, 60, self.device, self.dtype),
-            "wide":  CUDAGraphROIRunner(self.transformer, self.vae, self.kv_cache, self.blk_ctrl, 256, 256, 96, self.device, self.dtype),
-            "full":  CUDAGraphROIRunner(self.transformer, self.vae, self.kv_cache, self.blk_ctrl, 384, 384, 128, self.device, self.dtype),
+            "tight": CUDAGraphROIRunner(self.transformer, self.vae, self.kv_cache, self.blk_ctrl, 160, 192, 88, self.device, self.dtype),
+            "wide":  CUDAGraphROIRunner(self.transformer, self.vae, self.kv_cache, self.blk_ctrl, 256, 256, 192, self.device, self.dtype),
+            "full":  CUDAGraphROIRunner(self.transformer, self.vae, self.kv_cache, self.blk_ctrl, 384, 384, 384, self.device, self.dtype),
         }
 
         # Pre-warm VAE
@@ -414,14 +414,14 @@ class L4RealtimeEngine:
         arr = ((dec[0].float().clamp(-1, 1) * 0.5 + 0.5).permute(1, 2, 0).cpu().numpy() * 255.0).astype(np.uint8)
         roi_pred = Image.fromarray(arr)
 
-        # Zero-halo soft composite inside ROI (exact background preservation outside!)
+        # Zero-halo soft composite inside ROI (exact background preservation outside, clean dilated fg blend!)
         if preset == "full":
             out_im = roi_pred
         else:
             d_grid = (latents.float() - z_src.float()).pow(2).mean(dim=-1).sqrt().reshape(runner.H_r, runner.W_r).cpu().numpy()
-            thr = max(0.35, float(np.percentile(d_grid, 55)))
-            m_soft = np.clip((d_grid - thr * 0.65) / max(thr * 0.65, 1e-4), 0.0, 1.0)
-            m_pil = Image.fromarray((m_soft * 255).astype(np.uint8)).resize((rw, rh), Image.BILINEAR).filter(ImageFilter.GaussianBlur(radius=3.5))
+            thr = max(0.30, float(np.percentile(d_grid, 45)))
+            m_soft = np.clip((d_grid - thr * 0.55) / max(thr * 0.55, 1e-4), 0.0, 1.0)
+            m_pil = Image.fromarray((m_soft * 255).astype(np.uint8)).resize((rw, rh), Image.BILINEAR).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(radius=3.0))
             alpha = np.asarray(m_pil, dtype=np.float32) / 255.0
             b = 8
             ramp = np.linspace(0.0, 1.0, b, dtype=np.float32)
