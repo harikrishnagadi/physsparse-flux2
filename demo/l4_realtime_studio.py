@@ -414,24 +414,22 @@ class L4RealtimeEngine:
         arr = ((dec[0].float().clamp(-1, 1) * 0.5 + 0.5).permute(1, 2, 0).cpu().numpy() * 255.0).astype(np.uint8)
         roi_pred = Image.fromarray(arr)
 
-        # Zero-halo soft composite inside ROI (exact background preservation outside, clean dilated fg blend!)
-        if preset == "full":
-            out_im = roi_pred
-        else:
-            d_grid = (latents.float() - z_src.float()).pow(2).mean(dim=-1).sqrt().reshape(runner.H_r, runner.W_r).cpu().numpy()
-            thr = max(0.30, float(np.percentile(d_grid, 45)))
-            m_soft = np.clip((d_grid - thr * 0.55) / max(thr * 0.55, 1e-4), 0.0, 1.0)
-            m_pil = Image.fromarray((m_soft * 255).astype(np.uint8)).resize((rw, rh), Image.BILINEAR).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(radius=3.0))
-            alpha = np.asarray(m_pil, dtype=np.float32) / 255.0
-            b = 8
-            ramp = np.linspace(0.0, 1.0, b, dtype=np.float32)
-            if x0 > 0: alpha[:, :b] *= ramp[None, :]
-            if x0 + rw < 384: alpha[:, -b:] *= ramp[::-1][None, :]
-            if y0 > 0: alpha[:b, :] *= ramp[:, None]
-            if y0 + rh < 384: alpha[-b:, :] *= ramp[::-1][:, None]
-            out_np = np.asarray(im_384, dtype=np.float32).copy()
-            out_np[y0:y0+rh, x0:x0+rw] = np.clip(alpha[..., None] * arr.astype(np.float32) + (1.0 - alpha[..., None]) * out_np[y0:y0+rh, x0:x0+rw], 0, 255)
-            out_im = Image.fromarray(out_np.astype(np.uint8))
+        # Zero-halo soft composite (EVEN in full-frame mode, locks untouched face & room pixels 100% to real webcam!)
+        d_grid = (latents.float() - z_src.float()).pow(2).mean(dim=-1).sqrt().reshape(runner.H_r, runner.W_r).cpu().numpy()
+        thr = max(0.35, float(np.percentile(d_grid, 55 if preset == "full" else 45)))
+        m_soft = np.clip((d_grid - thr * 0.60) / max(thr * 0.60, 1e-4), 0.0, 1.0)
+        m_pil = Image.fromarray((m_soft * 255).astype(np.uint8)).resize((rw, rh), Image.BILINEAR).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(radius=3.0))
+        alpha = np.asarray(m_pil, dtype=np.float32) / 255.0
+        alpha = np.where(alpha < 0.04, 0.0, alpha)
+        b = 8
+        ramp = np.linspace(0.0, 1.0, b, dtype=np.float32)
+        if x0 > 0: alpha[:, :b] *= ramp[None, :]
+        if x0 + rw < 384: alpha[:, -b:] *= ramp[::-1][None, :]
+        if y0 > 0: alpha[:b, :] *= ramp[:, None]
+        if y0 + rh < 384: alpha[-b:, :] *= ramp[::-1][:, None]
+        out_np = np.asarray(im_384, dtype=np.float32).copy()
+        out_np[y0:y0+rh, x0:x0+rw] = np.clip(alpha[..., None] * arr.astype(np.float32) + (1.0 - alpha[..., None]) * out_np[y0:y0+rh, x0:x0+rw], 0, 255)
+        out_im = Image.fromarray(out_np.astype(np.uint8))
 
         torch.cuda.synchronize()
         t_dec_ms = (time.perf_counter() - t_dec0) * 1000.0
