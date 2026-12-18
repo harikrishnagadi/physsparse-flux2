@@ -124,16 +124,32 @@ def select_dynamic_s1_skips(prev_im: Image.Image, cur_im: Image.Image, box: tupl
 def get_engine() -> PhysSparseFlux2Engine:
     global ENGINE, BLK_CTRL, CIRCUIT2_LIB, CIRCUIT2_TAU, ENGINE_MODE_LABEL
     if ENGINE is None:
-        print(f"[HD Studio v4] Loading PhysSparseFlux2Engine on Apple M2 MPS (FP16, low_ram={LOW_RAM_MODE})...", flush=True)
-        ENGINE = PhysSparseFlux2Engine(MODEL_DIR, device=torch.device("mps"), dtype=torch.float16)
+        print(f"[HD Studio v4] Loading PhysSparseFlux2Engine on Apple M2 MPS (low_ram={LOW_RAM_MODE})...", flush=True)
         if LOW_RAM_MODE and (ROUTER_DIR / "flux_klein_4b_lloyd16.lut4").exists():
-            ENGINE.transformer = ENGINE.transformer.to("cpu")
+            # Load transformer on CPU first -> swap 100 big layers to 2.44 GB Metal 4 Lloyd-Max LUT-16 on MPS -> NEVER allocates 7.4 GB!
+            ENGINE = PhysSparseFlux2Engine.__new__(PhysSparseFlux2Engine)
+            ENGINE.model_dir = Path(MODEL_DIR)
+            ENGINE.device = torch.device("mps")
+            ENGINE.dtype = torch.float16
+            ENGINE.sched_cfg = {"_class_name": "FlowMatchEulerDiscreteScheduler", "use_dynamic_shifting": True, "num_train_timesteps": 1000}
+            ENGINE.prompt_cache = {}
+            ENGINE.eps_full = torch.randn((1, 128, 24, 24), generator=torch.Generator("cpu").manual_seed(42), dtype=torch.float32).to(ENGINE.device, ENGINE.dtype)
+            from diffusers import AutoencoderKLFlux2, Flux2Transformer2DModel
+            from phys_sparse_engine import LagrangianKVCache, LagrangianDoubleProcessor, LagrangianSingleProcessor, ZeroAnnotationSceneTracker
+            ENGINE.vae = AutoencoderKLFlux2.from_pretrained(MODEL_DIR / "vae", torch_dtype=ENGINE.dtype).to(ENGINE.device).eval()
+            tr = Flux2Transformer2DModel.from_pretrained(MODEL_DIR / "transformer", torch_dtype=ENGINE.dtype).to("cpu").eval()
+            n_rep = load_nf4_binary_into_transformer(tr, ROUTER_DIR / "flux_klein_4b_lloyd16.lut4", ENGINE.device)
+            ENGINE.transformer = tr.to(ENGINE.device)
+            ENGINE.kv_cache = LagrangianKVCache()
+            for i, blk in enumerate(ENGINE.transformer.transformer_blocks):
+                blk.attn.set_processor(LagrangianDoubleProcessor(i, ENGINE.kv_cache))
+            for i, blk in enumerate(ENGINE.transformer.single_transformer_blocks):
+                blk.attn.set_processor(LagrangianSingleProcessor(i, ENGINE.kv_cache))
+            ENGINE.tracker = ZeroAnnotationSceneTracker(ENGINE.device)
             torch.mps.empty_cache()
-            n_rep = load_nf4_binary_into_transformer(ENGINE.transformer, ROUTER_DIR / "flux_klein_4b_lloyd16.lut4", ENGINE.device)
-            ENGINE.transformer = ENGINE.transformer.to(ENGINE.device)
-            torch.mps.empty_cache()
-            ENGINE_MODE_LABEL = f"Metal 4 Lloyd-Max LUT-16 ({n_rep} layers, 2.4 GB)"
+            ENGINE_MODE_LABEL = f"Metal 4 Lloyd-Max LUT-16 ({n_rep} layers, 2.44 GB)"
         else:
+            ENGINE = PhysSparseFlux2Engine(MODEL_DIR, device=torch.device("mps"), dtype=torch.float16)
             ENGINE_MODE_LABEL = "Native M2 FP16 (1.7× vs BF16)"
 
         BLK_CTRL = BlockSkipController()
@@ -306,9 +322,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="camPanel" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
         <video id="camVid" autoplay playsinline muted style="width:100%;border-radius:8px;background:#000;"></video>
         <div class="row">
-          <button style="flex:1;background:#dc2626;border-color:#f87171;color:#fff" id="btnRecCam" onclick="recordWebcamClip()">⏺ Capture 8f Clip</button>
-          <button style="flex:1;background:#0284c7;border-color:#38bdf8;color:#fff" onclick="snapWebcamSingle()">📸 1-Frame Edit</button>
+          <button style="flex:1;background:#dc2626;border-color:#f87171;color:#fff" id="btnRecCam" onclick="recordWebcamClip()">⏺ Capture 8f</button>
+          <button style="flex:1;background:#0284c7;border-color:#38bdf8;color:#fff" onclick="snapWebcamSingle()">📸 Snap &amp; Edit</button>
         </div>
+        <button id="btnAutoCam" style="width:100%;background:#059669;border-color:#34d399;color:#fff" onclick="toggleAutoWebcam()">⚡ Live Auto-Stream Webcam</button>
       </div>
     </div>
 
@@ -342,6 +359,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     <div class="section">
       <div class="section-title">3. Prompt</div>
+      <div class="row" style="gap:4px">
+        <button style="font-size:11px;padding:4px 7px" onclick="promptBox.value='change the person\'s hair to bright crimson red'">Red Hair</button>
+        <button style="font-size:11px;padding:4px 7px" onclick="promptBox.value='put stylish black sunglasses on the person'">Sunglasses</button>
+        <button style="font-size:11px;padding:4px 7px" onclick="promptBox.value='put a blue denim jacket on the person'">Denim Jacket</button>
+      </div>
       <textarea id="promptBox">Photorealistically harmonize and relight the glossy red-and-gold metallic sphere and its soft cast shadow into the sunlit park photograph, adding natural reflections of the green grass, trees, and warm golden sunlight onto the curved chrome surface while keeping the sphere's exact position, size, and the woman and park completely unchanged.</textarea>
       <button class="primary" id="btnRender" onclick="renderFlux()">✨ Render Razor-Sharp HD Video</button>
     </div>
@@ -506,7 +528,33 @@ async function recordWebcamClip() {
 async function snapWebcamSingle() {
   if (!camStream) return;
   const b = grabWebcamFrameB64();
-  await loadCustomB64Frames([b, b]);
+  await loadCustomB64Frames([b]);
+  await renderFlux();
+}
+
+let autoStreaming = false;
+async function toggleAutoWebcam() {
+  const btn = document.getElementById('btnAutoCam');
+  if (autoStreaming) {
+    autoStreaming = false;
+    btn.textContent = '⚡ Live Auto-Stream Webcam';
+    btn.style.background = '#059669';
+    return;
+  }
+  if (!camStream) return;
+  autoStreaming = true;
+  btn.textContent = '⏹ Stop Live Stream';
+  btn.style.background = '#dc2626';
+  setSteps(2);
+  while (autoStreaming && camStream) {
+    const b = grabWebcamFrameB64();
+    await loadCustomB64Frames([b]);
+    if (!autoStreaming) break;
+    await renderFlux();
+  }
+  autoStreaming = false;
+  btn.textContent = '⚡ Live Auto-Stream Webcam';
+  btn.style.background = '#059669';
 }
 
 async function uploadImages(files) {
@@ -539,38 +587,46 @@ function previewPhysics() {
 
 async function renderFlux() {
   const btn = document.getElementById('btnRender');
+  if (camStream && !origImgs.length) {
+    const b = grabWebcamFrameB64();
+    await loadCustomB64Frames([b]);
+  }
   btn.disabled = true;
   outImgs = new Array(origImgs.length).fill(null);
   document.getElementById('progBar').style.width = '5%';
-  setStatus(`Rendering ${numSteps}-Step HD...`);
+  setStatus(`Encoding prompt & rendering ${numSteps}-Step HD...`);
   const prompt = document.getElementById('promptBox').value;
-  const resp = await fetch('/api/render_stream', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt, num_steps:numSteps}) });
-  const reader = resp.body.getReader();
-  const dec = new TextDecoder();
-  let buf = '';
-  while (true) {
-    const {done, value} = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, {stream:true});
-    const parts = buf.split('\n\n');
-    buf = parts.pop();
-    for (const part of parts) {
-      if (!part.startsWith('data: ')) continue;
-      const msg = JSON.parse(part.slice(6));
-      if (msg.type === 'frame') {
-        const im = new Image();
-        im.onload = () => { outImgs[msg.idx] = im; drawFrame(msg.idx); };
-        im.src = msg.img;
-        document.getElementById('progBar').style.width = `${Math.round((msg.idx + 1) / msg.total * 100)}%`;
-        document.getElementById('stDit').textContent = `${msg.dit_s}s DiT (${msg.e2e_s}s E2E)`;
-        const skTxt = (msg.skipped !== undefined) ? ` • ${msg.skipped}/20 LUT3-skip` : '';
-        document.getElementById('lblOut').textContent = `HD Frame ${msg.idx+1}/${msg.total}${skTxt}`;
-      } else if (msg.type === 'done') {
-        document.getElementById('lblOut').textContent = `Done • ${msg.med_dit_s}s/f`;
-        document.getElementById('btnMp4').disabled = false;
-        setStatus('HD Render Ready');
+  try {
+    const resp = await fetch('/api/render_stream', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt, num_steps:numSteps}) });
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream:true});
+      const parts = buf.split('\n\n');
+      buf = parts.pop();
+      for (const part of parts) {
+        if (!part.startsWith('data: ')) continue;
+        const msg = JSON.parse(part.slice(6));
+        if (msg.type === 'frame') {
+          const im = new Image();
+          im.onload = () => { outImgs[msg.idx] = im; drawFrame(msg.idx); };
+          im.src = msg.img;
+          document.getElementById('progBar').style.width = `${Math.round((msg.idx + 1) / msg.total * 100)}%`;
+          document.getElementById('stDit').textContent = `${msg.dit_s}s DiT (${msg.e2e_s}s E2E)`;
+          const skTxt = (msg.skipped !== undefined) ? ` • ${msg.skipped}/20 LUT3-skip` : '';
+          document.getElementById('lblOut').textContent = `HD Frame ${msg.idx+1}/${msg.total}${skTxt}`;
+        } else if (msg.type === 'done') {
+          document.getElementById('lblOut').textContent = `Done • ${msg.med_dit_s}s/f`;
+          document.getElementById('btnMp4').disabled = false;
+          setStatus('HD Render Ready');
+        }
       }
     }
+  } catch (e) {
+    setStatus('Render error: ' + e.message);
   }
   btn.disabled = false;
 }
@@ -663,15 +719,25 @@ class StudioHandler(BaseHTTPRequestHandler):
                 N_roi = (wh[0] // 16) * (wh[1] // 16)
                 k_act = max(64, min(int(N_roi * 0.44), 140))
 
-                anc0, d0, e0 = run_hd_4step_roi_frame(eng, frames[0], proxies[0], boxes[0], emb, tid, eps_hd, num_steps=4, k_act=k_act, phys_mask=masks[0], dilate_px=3)
+                anc0, d0, e0 = run_hd_4step_roi_frame(
+                    eng, frames[0], proxies[0], boxes[0], emb, tid, eps_hd,
+                    num_steps=num_steps if len(frames) == 1 else 4,
+                    k_act=k_act, phys_mask=masks[0], dilate_px=3,
+                    blk_ctrl=BLK_CTRL, skip_s1_blocks={1, 2, 3, 8, 9, 10} if len(frames) == 1 else None,
+                )
+                shaded = [anc0]
+                self.wfile.write(f"data: {json.dumps({'type':'frame','idx':0,'total':len(frames),'dit_s':round(d0,2),'e2e_s':round(e0,2),'img':pil_to_b64(anc0)})}\n\n".encode())
+                self.wfile.flush()
+                if len(frames) == 1:
+                    SESSION["shaded"] = shaded
+                    self.wfile.write(f"data: {json.dumps({'type':'done','med_dit_s':round(d0,2)})}\n\n".encode())
+                    self.wfile.flush()
+                    return
                 if masks[0] is not None:
                     m0_px = masks[0]
                 else:
                     m0_px = (np.abs(np.asarray(anc0, dtype=np.float32) - np.asarray(frames[0], dtype=np.float32)).mean(axis=-1) > 20.0).astype(np.float32)
                 raw_d, raw_s, anc_ids = extract_hd_anchor(eng, anc0, m0_px, emb, tid)
-                shaded = [anc0]
-                self.wfile.write(f"data: {json.dumps({'type':'frame','idx':0,'total':len(frames),'dit_s':round(d0,2),'e2e_s':round(e0,2),'img':pil_to_b64(anc0)})}\n\n".encode())
-                self.wfile.flush()
 
                 states = SESSION["states"]
                 shoulders = SESSION["track"]["shoulders"]
@@ -705,11 +771,11 @@ def main():
     global LOW_RAM_MODE
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=7862)
-    ap.add_argument("--low-ram", action="store_true", help="Load 2.44 GB Metal 4 Lloyd-Max LUT-16 + Rank-32 SVD weights")
+    ap.add_argument("--fp16-full", action="store_true", help="Use 7.42 GB full FP16 instead of default 2.44 GB Metal 4 Lloyd-Max LUT-16")
     args = ap.parse_args()
-    LOW_RAM_MODE = bool(args.low_ram)
+    LOW_RAM_MODE = not bool(args.fp16_full)
     port = args.port
-    print(f"[PhysSparse HD Studio v4] Starting at http://0.0.0.0:{port} (low_ram={LOW_RAM_MODE}) ...", flush=True)
+    print(f"[PhysSparse HD Studio v4] Starting at http://0.0.0.0:{port} (low_ram_lut16={LOW_RAM_MODE}) ...", flush=True)
     get_engine()
     srv = ThreadingHTTPServer(("0.0.0.0", port), StudioHandler)
     print(f"[PhysSparse HD Studio v4] READY -> http://127.0.0.1:{port} | Tailscale: http://100.91.126.38:{port}", flush=True)

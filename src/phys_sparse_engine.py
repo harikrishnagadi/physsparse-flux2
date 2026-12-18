@@ -579,7 +579,8 @@ class PhysSparseFlux2Engine:
     def encode_prompt_trimmed(self, prompt: str, cache_dir: Path | None = None) -> tuple[torch.Tensor, torch.Tensor, int]:
         if prompt in self.prompt_cache:
             return self.prompt_cache[prompt]
-        key_hash = str(abs(hash(prompt)) % (10**10))
+        import hashlib, subprocess, sys as _sys
+        key_hash = hashlib.md5(prompt.encode("utf-8")).hexdigest()[:12]
         cache_file = (cache_dir / f"ptrim_{key_hash}.pt") if cache_dir else None
         if cache_file and cache_file.exists():
             d = torch.load(cache_file, map_location="cpu", weights_only=False)
@@ -587,27 +588,32 @@ class PhysSparseFlux2Engine:
             self.prompt_cache[prompt] = res
             return res
 
-        # Load Qwen3 briefly on CPU/MPS, encode & trim, then immediately free VRAM/RAM!
-        tok = AutoTokenizer.from_pretrained(self.model_dir / "tokenizer")
-        lm = Qwen3ForCausalLM.from_pretrained(self.model_dir / "text_encoder", torch_dtype=self.dtype).to(self.device).eval()
-        messages = [{"role": "user", "content": prompt}]
-        formatted = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=False)
-        real_len = int(tok(formatted, return_tensors="pt", truncation=True, max_length=256).input_ids.shape[1])
-        trim_len = ((real_len + 7) // 8) * 8
-        inp = tok(formatted, return_tensors="pt", padding="max_length", truncation=True, max_length=trim_len).to(self.device)
-        hs = lm(input_ids=inp.input_ids, attention_mask=inp.attention_mask, output_hidden_states=True).hidden_states
-        stacked = torch.stack([hs[9], hs[18], hs[27]], dim=1)
-        B, C, L, D = stacked.shape
-        emb = stacked.permute(0, 2, 1, 3).reshape(B, L, C * D).to(self.dtype).cpu()
-        tid = Flux2KleinPipeline._prepare_text_ids(emb).cpu()
-        del lm, tok
-        gc.collect()
-        if self.device.type == "mps":
-            torch.mps.empty_cache()
-        if cache_file:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            torch.save({"emb": emb, "tid": tid, "trim_len": trim_len}, cache_file)
-        res = (emb.to(self.device, self.dtype), tid.to(self.device), trim_len)
+        # Run Qwen3 in an isolated subprocess (CPU/MPS freed 100% on exit -> ZERO 16GB swap hang!)
+        if cache_file is None:
+            cache_file = Path("/tmp") / f"ptrim_{key_hash}.pt"
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        helper = (
+            "import sys, torch; "
+            "from transformers import AutoTokenizer, Qwen3ForCausalLM; "
+            "from diffusers import Flux2KleinPipeline; "
+            "mdir, prompt, outp = sys.argv[1], sys.argv[2], sys.argv[3]; "
+            "tok = AutoTokenizer.from_pretrained(mdir + '/tokenizer'); "
+            "lm = Qwen3ForCausalLM.from_pretrained(mdir + '/text_encoder', torch_dtype=torch.float16, low_cpu_mem_usage=True).to('mps').eval(); "
+            "msg = [{'role':'user','content':prompt}]; "
+            "fmt = tok.apply_chat_template(msg, tokenize=False, add_generation_prompt=True, enable_thinking=False); "
+            "rlen = int(tok(fmt, return_tensors='pt', truncation=True, max_length=256).input_ids.shape[1]); "
+            "tlen = ((rlen + 7) // 8) * 8; "
+            "inp = tok(fmt, return_tensors='pt', padding='max_length', truncation=True, max_length=tlen).to('mps'); "
+            "hs = lm(input_ids=inp.input_ids, attention_mask=inp.attention_mask, output_hidden_states=True).hidden_states; "
+            "st = torch.stack([hs[9], hs[18], hs[27]], dim=1); "
+            "B, C, L, D = st.shape; "
+            "emb = st.permute(0, 2, 1, 3).reshape(B, L, C * D).to(torch.float16).cpu(); "
+            "tid = Flux2KleinPipeline._prepare_text_ids(emb).cpu(); "
+            "torch.save({'emb': emb, 'tid': tid, 'trim_len': tlen}, outp)"
+        )
+        subprocess.run([_sys.executable, "-c", helper, str(self.model_dir), prompt, str(cache_file)], check=True)
+        d = torch.load(cache_file, map_location="cpu", weights_only=False)
+        res = (d["emb"].to(self.device, self.dtype), d["tid"].to(self.device), int(d["trim_len"]))
         self.prompt_cache[prompt] = res
         return res
 
