@@ -177,7 +177,7 @@ def get_engine() -> PhysSparseFlux2Engine:
 def load_clip_into_session(clip_name: str, custom_frames_b64: list[str] | None = None):
     eng = get_engine()
     if custom_frames_b64:
-        w, h = 512, 512
+        w, h = 384, 384
         frames = [b64_to_pil(b, w, h) for b in custom_frames_b64[:10]]
         cid = f"custom_{len(frames)}f"
     else:
@@ -185,7 +185,10 @@ def load_clip_into_session(clip_name: str, custom_frames_b64: list[str] | None =
         frames = load_native_hd_clip(clip_name, num_frames=10, stride=2, w_out=w, h_out=h)
         cid = clip_name
     track = eng.tracker.track_sequence(frames)
-    SESSION.update({"clip_id": cid, "w": w, "h": h, "frames": frames, "track": track, "proxies": [], "masks": [], "shaded": []})
+    SESSION.update({"clip_id": cid, "w": w, "h": h, "frames": frames, "track": track, "proxies": list(frames), "masks": [None] * len(frames), "shaded": []})
+    boxes, wh = compute_static_roi_boxes(track["person_masks"], w, h, pad_px=16)
+    SESSION["boxes"] = boxes
+    SESSION["roi_wh"] = wh
     return {
         "clip_id": cid,
         "w": w, "h": h,
@@ -487,12 +490,28 @@ async function toggleWebcam() {
 function grabWebcamFrameB64() {
   const vid = document.getElementById('camVid');
   const c = document.createElement('canvas');
-  const s = Math.min(vid.videoWidth || 480, vid.videoHeight || 480);
-  c.width = 512; c.height = 512;
+  const s = Math.min(vid.videoWidth || 384, vid.videoHeight || 384);
+  c.width = 384; c.height = 384;
   const ctx = c.getContext('2d');
-  const sx = ((vid.videoWidth || 480) - s) / 2, sy = ((vid.videoHeight || 480) - s) / 2;
-  ctx.drawImage(vid, sx, sy, s, s, 0, 0, 512, 512);
+  const sx = ((vid.videoWidth || 384) - s) / 2, sy = ((vid.videoHeight || 384) - s) / 2;
+  ctx.drawImage(vid, sx, sy, s, s, 0, 0, 384, 384);
   return c.toDataURL('image/jpeg', 0.92);
+}
+
+async function previewPhysicsNow() {
+  const payload = {
+    mode, drop_x: dropX, drop_y: dropY,
+    gravity: +document.getElementById('sGrav').value,
+    restitution: +document.getElementById('sRest').value,
+    vx: +document.getElementById('sVx').value,
+    radius: +document.getElementById('sRad').value,
+    behind_person: document.getElementById('chkBehind').checked,
+  };
+  const r = await fetch('/api/preview_physics', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+  const d = await r.json();
+  proxyImgs = await loadB64List(d.proxies);
+  document.getElementById('stRoi').textContent = `${d.roi_wh[0]}×${d.roi_wh[1]} (${d.roi_pct}%)`;
+  drawFrame(curIdx);
 }
 
 async function loadCustomB64Frames(arr) {
@@ -505,7 +524,7 @@ async function loadCustomB64Frames(arr) {
   origImgs = await loadB64List(d.frames);
   outImgs = [];
   document.getElementById('btnMp4').disabled = true;
-  await previewPhysics();
+  await previewPhysicsNow();
   startLoop();
   setStatus('Webcam Ready — Click Render!');
 }
@@ -527,6 +546,7 @@ async function recordWebcamClip() {
 
 async function snapWebcamSingle() {
   if (!camStream) return;
+  setSteps(2);
   const b = grabWebcamFrameB64();
   await loadCustomB64Frames([b]);
   await renderFlux();
