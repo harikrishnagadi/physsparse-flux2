@@ -1,0 +1,47 @@
+{
+  "parse_ms": 425.36,
+  "edits": [
+    {
+      "title": "Denim Jacket (3-Step)",
+      "part": "upper_clothes",
+      "roi_box": [
+        0,
+        192,
+        384,
+        384
+      ],
+      "roi_pct": 50.0,
+      "dit_s": 6.35,
+      "e2e_s": 8.29,
+      "face_psnr_db": 44.21
+    },
+    {
+      "title": "Red Hair (2-Step)",
+      "part": "hair",
+      "roi_box": [
+        80,
+        64,
+        272,
+        224
+      ],
+      "roi_pct": 20.8,
+      "dit_s": 2.07,
+      "e2e_s": 2.67,
+      "face_psnr_db": 45.86
+    },
+    {
+      "title": "Sunglasses (3-Step)",
+      "part": "sunglasses",
+      "roi_box": [
+        80,
+        128,
+        288,
+        272
+      ],
+      "roi_pct": 20.3,
+      "dit_s": 2.18,
+      "e2e_s": 2.48,
+      "face_psnr_db": 55.05
+    }
+  ]
+}

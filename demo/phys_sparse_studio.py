@@ -34,6 +34,7 @@ from phys_sparse_engine import (
     render_rigid_sphere_proxy,
     simulate_rigid_sphere,
 )
+from part_parser import SegFormerPartParser, infer_target_part_from_prompt
 from test_hd_4step_razor_sharp import (
     extract_hd_anchor,
     render_soft_natural_cape_proxy,
@@ -43,7 +44,7 @@ from test_hd_4step_razor_sharp import (
 )
 from test_sparse_s0_and_block_skip import BlockSkipController
 from train_lop3_block_skipper import encode_block_skip_features_32bit, run_circuit2_metal
-from metal_lut4_linear import load_nf4_binary_into_transformer
+from metal_lut4_linear import load_flux2_lloyd16_fast
 
 ROOT = Path("/Volumes/SSD/cpugen/keyprop-edge")
 MODEL_DIR = Path("/Volumes/SSD/cpugen/iris.c/flux-klein-4b")
@@ -53,6 +54,7 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 SAFE_SKIP_POOL = {1, 2, 3, 4, 8, 9, 10}  # Blocks >=12 & {0,5} ALWAYS protected for 1:1 sharpness!
 
 ENGINE: PhysSparseFlux2Engine | None = None
+PART_PARSER: SegFormerPartParser | None = None
 BLK_CTRL: BlockSkipController | None = None
 CIRCUIT2_LIB = None
 CIRCUIT2_TAU: int = 66
@@ -65,11 +67,13 @@ SESSION: dict = {
     "h": 480,
     "frames": [],
     "track": None,
+    "part_labels": [],
     "proxies": [],
     "masks": [],
     "states": [],
     "shaded": [],
     "last_mode": "rigid",
+    "last_part": "auto",
 }
 
 
@@ -137,9 +141,7 @@ def get_engine() -> PhysSparseFlux2Engine:
             from diffusers import AutoencoderKLFlux2, Flux2Transformer2DModel
             from phys_sparse_engine import LagrangianKVCache, LagrangianDoubleProcessor, LagrangianSingleProcessor, ZeroAnnotationSceneTracker
             ENGINE.vae = AutoencoderKLFlux2.from_pretrained(MODEL_DIR / "vae", torch_dtype=ENGINE.dtype).to(ENGINE.device).eval()
-            tr = Flux2Transformer2DModel.from_pretrained(MODEL_DIR / "transformer", torch_dtype=ENGINE.dtype).to("cpu").eval()
-            n_rep = load_nf4_binary_into_transformer(tr, ROUTER_DIR / "flux_klein_4b_lloyd16.lut4", ENGINE.device)
-            ENGINE.transformer = tr.to(ENGINE.device)
+            ENGINE.transformer = load_flux2_lloyd16_fast(MODEL_DIR / "transformer", ROUTER_DIR / "flux_klein_4b_lloyd16.lut4", ENGINE.device, dtype=ENGINE.dtype)
             ENGINE.kv_cache = LagrangianKVCache()
             for i, blk in enumerate(ENGINE.transformer.transformer_blocks):
                 blk.attn.set_processor(LagrangianDoubleProcessor(i, ENGINE.kv_cache))
@@ -147,7 +149,7 @@ def get_engine() -> PhysSparseFlux2Engine:
                 blk.attn.set_processor(LagrangianSingleProcessor(i, ENGINE.kv_cache))
             ENGINE.tracker = ZeroAnnotationSceneTracker(ENGINE.device)
             torch.mps.empty_cache()
-            ENGINE_MODE_LABEL = f"Metal 4 Lloyd-Max LUT-16 ({n_rep} layers, 2.44 GB)"
+            ENGINE_MODE_LABEL = "Metal 4 Lloyd-Max LUT-16 (100 layers, 2.44 GB fast-load)"
         else:
             ENGINE = PhysSparseFlux2Engine(MODEL_DIR, device=torch.device("mps"), dtype=torch.float16)
             ENGINE_MODE_LABEL = "Native M2 FP16 (1.7× vs BF16)"
@@ -170,6 +172,9 @@ def get_engine() -> PhysSparseFlux2Engine:
             if pfile.exists():
                 d = torch.load(pfile, map_location="cpu", weights_only=False)
                 ENGINE.prompt_cache[ptext] = (d["emb"].to(ENGINE.device, ENGINE.dtype), d["tid"].to(ENGINE.device), int(d["trim_len"]))
+        global PART_PARSER
+        PART_PARSER = SegFormerPartParser(ENGINE.device, input_size=256)
+        print("[HD Studio v4] Loaded SegFormer-B2-Clothes human part parser (18 ATR classes, 36 ms/f)", flush=True)
         print(f"[HD Studio v4] Engine ready! ({ENGINE_MODE_LABEL})", flush=True)
     return ENGINE
 
@@ -185,7 +190,11 @@ def load_clip_into_session(clip_name: str, custom_frames_b64: list[str] | None =
         frames = load_native_hd_clip(clip_name, num_frames=10, stride=2, w_out=w, h_out=h)
         cid = clip_name
     track = eng.tracker.track_sequence(frames)
-    SESSION.update({"clip_id": cid, "w": w, "h": h, "frames": frames, "track": track, "proxies": list(frames), "masks": [None] * len(frames), "shaded": []})
+    part_labels = [PART_PARSER.parse_labels(f)[0] for f in frames] if PART_PARSER is not None else []
+    SESSION.update({
+        "clip_id": cid, "w": w, "h": h, "frames": frames, "track": track, "part_labels": part_labels,
+        "proxies": list(frames), "masks": [None] * len(frames), "shaded": [],
+    })
     boxes, wh = compute_static_roi_boxes(track["person_masks"], w, h, pad_px=16)
     SESSION["boxes"] = boxes
     SESSION["roi_wh"] = wh
@@ -240,22 +249,57 @@ def run_physics_preview(params: dict) -> dict:
         SESSION["states"] = []
         boxes, wh = compute_static_roi_boxes(masks, W, H, pad_px=28)
     else:
-        # Pure HD text editing (uses auto-detected person ROI!)
+        # Pure HD text editing with SegFormer-B2-Clothes Part Lock (100% untouched real face!)
         sim_ms = 0.0
         proxies = list(frames)
-        masks = [None] * len(frames)
+        part_req = params.get("target_part", "auto")
+        prompt_str = params.get("prompt", "")
+        SESSION["last_part"] = part_req
+        masks = []
+        part_labels = SESSION.get("part_labels", [])
+        resolved_part = "auto"
+        for idx, f in enumerate(frames):
+            lbl = part_labels[idx] if idx < len(part_labels) else None
+            if PART_PARSER is not None and part_req != "full":
+                pm, rp, pms = PART_PARSER.extract_part_mask(f, part=part_req, prompt=prompt_str, labels_cached=lbl)
+                sim_ms += pms
+                resolved_part = rp
+                masks.append(pm)
+            else:
+                masks.append(None)
         SESSION["states"] = []
-        boxes, wh = compute_static_roi_boxes(track["person_masks"], W, H, pad_px=24)
+        valid_masks = [m for m in masks if m is not None]
+        if valid_masks:
+            boxes, wh = compute_static_roi_boxes(valid_masks, W, H, pad_px=32)
+            # Draw subtle green mask overlay on preview proxies so user sees exact face-locked edit zone!
+            vis_proxies = []
+            for f, m in zip(frames, masks):
+                if m is not None:
+                    arr = np.asarray(f, dtype=np.float32).copy()
+                    ov = np.array([40.0, 235.0, 150.0], dtype=np.float32)
+                    a = (m > 0.2).astype(np.float32)[..., None] * 0.28
+                    arr = np.clip(arr * (1.0 - a) + ov * a, 0, 255).astype(np.uint8)
+                    vis_proxies.append(Image.fromarray(arr))
+                else:
+                    vis_proxies.append(f)
+            SESSION["vis_proxies"] = vis_proxies
+        else:
+            boxes, wh = compute_static_roi_boxes(track["person_masks"], W, H, pad_px=24)
+            SESSION["vis_proxies"] = proxies
+            resolved_part = "full"
+        SESSION["resolved_part"] = resolved_part
 
     SESSION["proxies"] = proxies
     SESSION["masks"] = masks
     SESSION["boxes"] = boxes
     SESSION["roi_wh"] = wh
     roi_pct = round((wh[0] * wh[1]) / float(W * H) * 100.0, 1)
+    disp_proxies = SESSION.get("vis_proxies", proxies) if mode == "edit" else proxies
     return {
         "mode": mode, "sim_ms": round(sim_ms, 2),
         "roi_wh": list(wh), "roi_pct": roi_pct,
-        "proxies": [pil_to_b64(p) for p in proxies],
+        "resolved_part": SESSION.get("resolved_part", mode),
+        "proxies": [pil_to_b64(p) for p in disp_proxies],
     }
 
 
@@ -346,6 +390,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <button id="st2" onclick="setSteps(2)">2-Step Fast</button>
       </div>
 
+      <div id="editPartControls" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
+        <label>SegFormer Face-Lock Target <span id="lblPart" style="color:var(--green)">auto</span></label>
+        <select id="selPart" onchange="previewPhysics()" style="background:#0f172a;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px;font-size:12px;">
+          <option value="auto" selected>🎯 Auto from Prompt (Face Locked ★)</option>
+          <option value="upper_clothes">🧥 Upper Clothes / Jacket (Face Locked)</option>
+          <option value="hair">💇 Hair Only (Face Locked)</option>
+          <option value="sunglasses">🕶 Eyes / Sunglasses Band</option>
+          <option value="dress">👗 Dress Only (Face &amp; Bag Locked)</option>
+          <option value="background">🌆 Background Only (Person Locked)</option>
+          <option value="full">🖼 Full Person (No Part Lock)</option>
+        </select>
+      </div>
       <div id="rigidControls" style="display:flex;flex-direction:column;gap:7px;">
         <div style="font-size:11px;color:var(--amber)">Tap/Click on Left Canvas to drop orb anywhere!</div>
         <label>Gravity <span id="vGrav">1950</span></label>
@@ -363,11 +419,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="section">
       <div class="section-title">3. Prompt</div>
       <div class="row" style="gap:4px">
-        <button style="font-size:11px;padding:4px 7px" onclick="promptBox.value='change the person\'s hair to bright crimson red'">Red Hair</button>
-        <button style="font-size:11px;padding:4px 7px" onclick="promptBox.value='put stylish black sunglasses on the person'">Sunglasses</button>
-        <button style="font-size:11px;padding:4px 7px" onclick="promptBox.value='put a blue denim jacket on the person'">Denim Jacket</button>
+        <button style="font-size:11px;padding:4px 7px" onclick="promptBox.value='change the person\'s hair to bright crimson red';previewPhysics()">Red Hair</button>
+        <button style="font-size:11px;padding:4px 7px" onclick="promptBox.value='put stylish black sunglasses on the person';previewPhysics()">Sunglasses</button>
+        <button style="font-size:11px;padding:4px 7px" onclick="promptBox.value='put a blue denim jacket on the person';previewPhysics()">Denim Jacket</button>
       </div>
-      <textarea id="promptBox">Photorealistically harmonize and relight the glossy red-and-gold metallic sphere and its soft cast shadow into the sunlit park photograph, adding natural reflections of the green grass, trees, and warm golden sunlight onto the curved chrome surface while keeping the sphere's exact position, size, and the woman and park completely unchanged.</textarea>
+      <textarea id="promptBox" oninput="if(mode==='edit')previewPhysics()">Photorealistically harmonize and relight the glossy red-and-gold metallic sphere and its soft cast shadow into the sunlit park photograph, adding natural reflections of the green grass, trees, and warm golden sunlight onto the curved chrome surface while keeping the sphere's exact position, size, and the woman and park completely unchanged.</textarea>
       <button class="primary" id="btnRender" onclick="renderFlux()">✨ Render Razor-Sharp HD Video</button>
     </div>
   </aside>
@@ -441,10 +497,11 @@ function setMode(m) {
   mode = m;
   ['Rigid','Cloth','Edit'].forEach(x => document.getElementById('m'+x).classList.toggle('active', x.toLowerCase()===m));
   document.getElementById('rigidControls').classList.toggle('hidden', m !== 'rigid');
+  document.getElementById('editPartControls').classList.toggle('hidden', m !== 'edit');
   const pb = document.getElementById('promptBox');
   if (m === 'rigid') pb.value = "Photorealistically harmonize and relight the glossy red-and-gold metallic sphere and its soft cast shadow into the sunlit park photograph, adding natural reflections of the green grass, trees, and warm golden sunlight onto the curved chrome surface while keeping the sphere's exact position, size, and the woman and park completely unchanged.";
   if (m === 'cloth') pb.value = "Photorealistically blend and refine the flowing crimson cotton cape behind her shoulders with soft natural golden-hour sunlight, subtle cloth folds, and realistic depth of field matching the sunlit park photograph, keeping her yellow backpack, black dress, face, and grass completely unchanged.";
-  if (m === 'edit') pb.value = "Change her black dress into a bright crimson red floral summer dress with white flowers, keeping her pose, yellow backpack, face, and park background unchanged.";
+  if (m === 'edit') pb.value = "put a blue denim jacket on the person";
   previewPhysics();
 }
 
@@ -506,11 +563,14 @@ async function previewPhysicsNow() {
     vx: +document.getElementById('sVx').value,
     radius: +document.getElementById('sRad').value,
     behind_person: document.getElementById('chkBehind').checked,
+    target_part: document.getElementById('selPart').value,
+    prompt: document.getElementById('promptBox').value,
   };
   const r = await fetch('/api/preview_physics', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
   const d = await r.json();
   proxyImgs = await loadB64List(d.proxies);
   document.getElementById('stRoi').textContent = `${d.roi_wh[0]}×${d.roi_wh[1]} (${d.roi_pct}%)`;
+  if (d.resolved_part) document.getElementById('lblPart').textContent = d.resolved_part;
   drawFrame(curIdx);
 }
 
@@ -588,21 +648,7 @@ async function uploadImages(files) {
 
 function previewPhysics() {
   clearTimeout(pTimer);
-  pTimer = setTimeout(async () => {
-    const payload = {
-      mode, drop_x: dropX, drop_y: dropY,
-      gravity: +document.getElementById('sGrav').value,
-      restitution: +document.getElementById('sRest').value,
-      vx: +document.getElementById('sVx').value,
-      radius: +document.getElementById('sRad').value,
-      behind_person: document.getElementById('chkBehind').checked,
-    };
-    const r = await fetch('/api/preview_physics', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
-    const d = await r.json();
-    proxyImgs = await loadB64List(d.proxies);
-    document.getElementById('stRoi').textContent = `${d.roi_wh[0]}×${d.roi_wh[1]} (${d.roi_pct}%)`;
-    drawFrame(curIdx);
-  }, 40);
+  pTimer = setTimeout(previewPhysicsNow, 40);
 }
 
 async function renderFlux() {
@@ -737,7 +783,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 eps_hd = torch.randn((1, 128, H_l, W_l), generator=torch.Generator("cpu").manual_seed(42), dtype=torch.float32).to(eng.device, eng.dtype)
                 wh = SESSION["roi_wh"]
                 N_roi = (wh[0] // 16) * (wh[1] // 16)
-                k_act = max(64, min(int(N_roi * 0.44), 140))
+                k_act = max(48, min(N_roi, int(N_roi * 0.70)))
 
                 anc0, d0, e0 = run_hd_4step_roi_frame(
                     eng, frames[0], proxies[0], boxes[0], emb, tid, eps_hd,

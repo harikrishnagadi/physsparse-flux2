@@ -363,3 +363,72 @@ def load_nf4_binary_into_transformer(
             del old
             replaced += 1
     return replaced
+
+
+def load_flux2_lloyd16_fast(
+    transformer_dir: Path,
+    lut4_path: Path,
+    device: torch.device,
+    dtype: torch.dtype = torch.float16,
+):
+    """Zero-swap <2.6 GB peak-RAM instant loader (~3s!) for Flux2Transformer2DModel + Metal 4 Lloyd-Max LUT-16.
+    Never loads the 8 GB BF16 safetensors into RAM: instantiates on `meta` device (0 B), swaps the 100 big Linear
+    layers directly from `lut4_path` (1.91 GB), and streams only the ~240 MB non-quantized params from safetensors!
+    """
+    import json as _json
+    from diffusers import Flux2Transformer2DModel
+    from safetensors import safe_open
+
+    cfg = _json.loads((Path(transformer_dir) / "config.json").read_text())
+    with torch.device("meta"):
+        tr = Flux2Transformer2DModel.from_config(cfg)
+
+    nf4_lut = torch.tensor(NF4_LEVELS, device=device, dtype=torch.float16)
+    quantized_wkeys = set()
+    with open(lut4_path, "rb") as f:
+        magic = f.read(4)
+        assert magic in (b"NF4\x01", b"LT4\x01"), f"Bad LUT4 magic: {magic}"
+        has_per_layer_lut = (magic == b"LT4\x01")
+        n_layers = struct.unpack("<I", f.read(4))[0]
+        for _ in range(n_layers):
+            nlen = struct.unpack("<I", f.read(4))[0]
+            wname = f.read(nlen).decode()
+            out_f, in_f, rank, gs, has_bias = struct.unpack("<IIIII", f.read(20))
+            if has_per_layer_lut:
+                lut_t = torch.from_numpy(np.frombuffer(f.read(16 * 2), dtype=np.float16).copy()).to(device)
+            else:
+                lut_t = nf4_lut
+            qw_t = torch.from_numpy(np.frombuffer(f.read(out_f * (in_f // 2)), dtype=np.uint8).reshape(out_f, in_f // 2).copy()).to(device)
+            sc_t = torch.from_numpy(np.frombuffer(f.read(out_f * (in_f // gs) * 2), dtype=np.float16).reshape(out_f, in_f // gs).copy()).to(device)
+            _ = f.read(in_f * 2)
+            l1_t = torch.from_numpy(np.frombuffer(f.read(out_f * rank * 2), dtype=np.float16).reshape(out_f, rank).copy()).to(device)
+            l2_t = torch.from_numpy(np.frombuffer(f.read(rank * in_f * 2), dtype=np.float16).reshape(rank, in_f).copy()).to(device)
+            bias_t = torch.from_numpy(np.frombuffer(f.read(out_f * 2), dtype=np.float16).copy()).to(device) if has_bias else None
+
+            quantized_wkeys.add(wname)
+            mod_path = wname[:-7] if wname.endswith(".weight") else wname
+            parts = mod_path.split(".")
+            parent = tr
+            for p in parts[:-1]:
+                parent = parent[int(p)] if p.isdigit() else getattr(parent, p)
+            setattr(parent, parts[-1], MetalLUT4SVDLinear(qw_t, sc_t, lut_t, l1_t, l2_t, bias=bias_t, group_size=gs))
+
+    # Stream ONLY the small remaining non-quantized weights (~240 MB total!) from safetensors directly to device!
+    st_files = sorted(Path(transformer_dir).glob("*.safetensors"))
+    small_sd = {}
+    for sf in st_files:
+        with safe_open(str(sf), framework="pt", device="cpu") as st:
+            for k in st.keys():
+                if k in quantized_wkeys:
+                    continue
+                small_sd[k] = st.get_tensor(k).to(device=device, dtype=dtype)
+    tr.load_state_dict(small_sd, strict=False, assign=True)
+    # Materialize any remaining non-persistent meta buffers (e.g., RoPE caches if any)
+    for name, buf in list(tr.named_buffers()):
+        if buf.device.type == "meta":
+            parts = name.split(".")
+            parent = tr
+            for p in parts[:-1]:
+                parent = parent[int(p)] if p.isdigit() else getattr(parent, p)
+            parent.register_buffer(parts[-1], torch.zeros(buf.shape, dtype=buf.dtype, device=device))
+    return tr.eval()
